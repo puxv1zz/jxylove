@@ -1,0 +1,284 @@
+--// Services
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+
+local LocalPlayer = Players.LocalPlayer
+
+---------------------------------------------------
+-- SETTINGS
+---------------------------------------------------
+local TOGGLE_KEY = Enum.KeyCode.RightShift
+
+---------------------------------------------------
+-- GUI SETUP
+---------------------------------------------------
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "ModernHighlightGui"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.Parent = LocalPlayer:WaitForChild("PlayerGui")
+
+local Main = Instance.new("Frame")
+Main.Size = UDim2.new(0, 300, 0, 220)
+Main.Position = UDim2.new(0.5, -150, 0.3, 0)
+Main.BackgroundColor3 = Color3.fromRGB(18,18,18)
+Main.BorderSizePixel = 0
+Main.Active = true
+Main.Parent = ScreenGui
+Instance.new("UICorner", Main).CornerRadius = UDim.new(0,15)
+
+local TitleBar = Instance.new("Frame")
+TitleBar.Size = UDim2.new(1,0,0,40)
+TitleBar.BackgroundColor3 = Color3.fromRGB(25,25,25)
+TitleBar.Parent = Main
+Instance.new("UICorner", TitleBar).CornerRadius = UDim.new(0,15)
+
+local Title = Instance.new("TextLabel")
+Title.Size = UDim2.new(1,0,1,0)
+Title.BackgroundTransparency = 1
+Title.Text = "RGB Player Highlighter"
+Title.Font = Enum.Font.GothamBold
+Title.TextScaled = true
+Title.TextColor3 = Color3.new(1,1,1)
+Title.Parent = TitleBar
+
+local Container = Instance.new("Frame")
+Container.Position = UDim2.new(0,0,0,50)
+Container.Size = UDim2.new(1,0,1,-60)
+Container.BackgroundTransparency = 1
+Container.Parent = Main
+
+local function createButton(text, y)
+	local b = Instance.new("TextButton")
+	b.Size = UDim2.new(0.85,0,0,40)
+	b.Position = UDim2.new(0.075,0,0,y)
+	b.BackgroundColor3 = Color3.fromRGB(35,35,35)
+	b.TextColor3 = Color3.new(1,1,1)
+	b.Font = Enum.Font.Gotham
+	b.TextScaled = true
+	b.Text = text
+	b.Parent = Container
+	Instance.new("UICorner", b).CornerRadius = UDim.new(0,10)
+	return b
+end
+
+local HighlightToggle = createButton("Highlight: OFF",0)
+local TeamToggle = createButton("Team Check: OFF",50)
+
+-- RGB Slider
+local SpeedLabel = Instance.new("TextLabel")
+SpeedLabel.Size = UDim2.new(1,0,0,20)
+SpeedLabel.Position = UDim2.new(0,0,0,105)
+SpeedLabel.BackgroundTransparency = 1
+SpeedLabel.Text = "RGB Speed"
+SpeedLabel.Font = Enum.Font.Gotham
+SpeedLabel.TextScaled = true
+SpeedLabel.TextColor3 = Color3.new(1,1,1)
+SpeedLabel.Parent = Container
+
+local SliderBG = Instance.new("Frame")
+SliderBG.Size = UDim2.new(0.85,0,0,8)
+SliderBG.Position = UDim2.new(0.075,0,0,135)
+SliderBG.BackgroundColor3 = Color3.fromRGB(40,40,40)
+SliderBG.Parent = Container
+Instance.new("UICorner", SliderBG).CornerRadius = UDim.new(1,0)
+
+local SliderBtn = Instance.new("Frame")
+SliderBtn.Size = UDim2.new(0,18,0,18)
+SliderBtn.Position = UDim2.new(0,-9,0.5,-9)
+SliderBtn.BackgroundColor3 = Color3.new(1,1,1)
+SliderBtn.Parent = SliderBG
+Instance.new("UICorner", SliderBtn).CornerRadius = UDim.new(1,0)
+
+---------------------------------------------------
+-- VARIABLES
+---------------------------------------------------
+local isEnabled = false
+local teamCheck = false
+local highlights = {}
+local connections = {}
+local hue = 0
+local rgbSpeed = 0.005
+
+---------------------------------------------------
+-- DRAG SYSTEM (WORKING)
+---------------------------------------------------
+local dragging = false
+local dragStart, startPos
+
+TitleBar.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 then
+		dragging = true
+		dragStart = input.Position
+		startPos = Main.Position
+	end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+	if dragging and input.UserInputType == Enum.UserInputType.MouseMovement then
+		local delta = input.Position - dragStart
+		Main.Position = UDim2.new(
+			startPos.X.Scale,
+			startPos.X.Offset + delta.X,
+			startPos.Y.Scale,
+			startPos.Y.Offset + delta.Y
+		)
+	end
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 then
+		dragging = false
+	end
+end)
+
+---------------------------------------------------
+-- SLIDER
+---------------------------------------------------
+local sliding = false
+
+SliderBtn.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 then
+		sliding = true
+	end
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 then
+		sliding = false
+	end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+	if sliding and input.UserInputType == Enum.UserInputType.MouseMovement then
+		local percent = math.clamp(
+			(input.Position.X - SliderBG.AbsolutePosition.X) / SliderBG.AbsoluteSize.X,
+			0,1
+		)
+		SliderBtn.Position = UDim2.new(percent,-9,0.5,-9)
+		rgbSpeed = 0.001 + (percent * 0.02)
+	end
+end)
+
+---------------------------------------------------
+-- HIGHLIGHT SYSTEM (RESET SAFE)
+---------------------------------------------------
+local function shouldHighlight(player)
+	if player == LocalPlayer then return false end
+	if teamCheck and player.Team == LocalPlayer.Team then
+		return false
+	end
+	return true
+end
+
+local function applyHighlight(player, character)
+	if not shouldHighlight(player) then return end
+	if not isEnabled then return end
+
+	if highlights[player] then
+		highlights[player]:Destroy()
+	end
+
+	local h = Instance.new("Highlight")
+	h.FillTransparency = 0.3
+	h.OutlineTransparency = 0
+	h.Parent = character
+
+	highlights[player] = h
+end
+
+local function watchPlayer(player)
+	table.insert(connections,
+		player.CharacterAdded:Connect(function(char)
+			task.wait(0.2) -- wait for character fully load
+			applyHighlight(player, char)
+		end)
+	)
+
+	if player.Character then
+		applyHighlight(player, player.Character)
+	end
+end
+
+local function enable()
+	for _, player in pairs(Players:GetPlayers()) do
+		watchPlayer(player)
+	end
+
+	table.insert(connections,
+		Players.PlayerAdded:Connect(watchPlayer)
+	)
+end
+
+local function disable()
+	for _, h in pairs(highlights) do
+		if h then h:Destroy() end
+	end
+	highlights = {}
+
+	for _, c in pairs(connections) do
+		c:Disconnect()
+	end
+	connections = {}
+end
+
+---------------------------------------------------
+-- RGB LOOP
+---------------------------------------------------
+RunService.RenderStepped:Connect(function()
+	if isEnabled then
+		hue = (hue + rgbSpeed) % 1
+		local color = Color3.fromHSV(hue,1,1)
+		for _, h in pairs(highlights) do
+			if h then
+				h.FillColor = color
+				h.OutlineColor = color
+			end
+		end
+	end
+end)
+
+---------------------------------------------------
+-- BUTTONS
+---------------------------------------------------
+HighlightToggle.MouseButton1Click:Connect(function()
+	isEnabled = not isEnabled
+	HighlightToggle.Text = isEnabled and "Highlight: ON" or "Highlight: OFF"
+
+	if isEnabled then
+		enable()
+	else
+		disable()
+	end
+end)
+
+TeamToggle.MouseButton1Click:Connect(function()
+	teamCheck = not teamCheck
+	TeamToggle.Text = teamCheck and "Team Check: ON" or "Team Check: OFF"
+
+	if isEnabled then
+		disable()
+		enable()
+	end
+end)
+
+---------------------------------------------------
+-- KEYBIND (SHOW/HIDE GUI)
+---------------------------------------------------
+UserInputService.InputBegan:Connect(function(input, gameProcessed)
+	if gameProcessed then return end
+	if input.KeyCode == TOGGLE_KEY then
+		Main.Visible = not Main.Visible
+	end
+end)
+
+---------------------------------------------------
+-- LOCAL PLAYER RESET FIX
+---------------------------------------------------
+LocalPlayer.CharacterAdded:Connect(function()
+	task.wait(0.5)
+	if isEnabled then
+		disable()
+		enable()
+	end
+end)
